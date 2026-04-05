@@ -1,0 +1,5 @@
+# 3dDeconvolve -input /data2/project_alcohol_dtx/movie_watching_preprocess/sub-ALC070/task-MOVIE_run-2/2_sub-ALC070_task-MOVIE_run-2_intensity_normalized.nii.gz -ortvec /data2/project_alcohol_dtx/movie_watching_preprocess/sub-ALC070/task-MOVIE_run-2/sub-ALC070_task-MOVIE_run-2_confounds_regressors.1D confounds -polort 1 -fout -tout -x1D /data2/project_alcohol_dtx/movie_watching_preprocess/sub-ALC070/task-MOVIE_run-2/sub-ALC070_task-MOVIE_run-2_xmat.1D -fitts fitts -errts errts -x1D_stop -bucket stats
+
+3dREMLfit -matrix /data2/project_alcohol_dtx/movie_watching_preprocess/sub-ALC070/task-MOVIE_run-2/sub-ALC070_task-MOVIE_run-2_xmat.1D -input /data2/project_alcohol_dtx/movie_watching_preprocess/sub-ALC070/task-MOVIE_run-2/2_sub-ALC070_task-MOVIE_run-2_intensity_normalized.nii.gz \
+ -fout -tout -Rbuck stats_REML -Rvar stats_REMLvar -Rfitts fitts_REML \
+ -Rerrts errts_REML -verb $*

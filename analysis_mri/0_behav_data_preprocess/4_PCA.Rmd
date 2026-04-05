@@ -1,0 +1,195 @@
+---
+title: "Composite score for Addiction severity - PCA"
+author: "Mina Kwon"
+date: "5/09/2024"
+output: 
+  pdf_document:
+    toc: true
+---
+
+```{r setup, include=FALSE}
+rm(list = ls())
+# knitr::opts_chunk$set(echo = TRUE)
+library(lme4)
+library(lmerTest)
+###### Set path & read data ######
+# local 
+# setwd("/Users/minakwon/github_repo/project_alcohol_dtx_movie/analysis_mri/0_behav_data_preprocess/")
+# server 
+setwd('/home/minakwon/github_repo/project_alcohol_dtx_movie/analysis_mri/0_behav_data_preprocess/')
+
+# Get the behavioral data (created using '2_DTx_movie_all_behav_data.R')
+source('./2_DTx_movie_all_behav_data.R')
+# setwd("/Users/minakwon/github_repo/project_alcohol_dtx/Movie_watching/analysis_mri/")
+# source('H2_functions.R')
+
+processed_data_path <- './processed_data/'
+
+# Update data to exclude outliers 
+# load(file.path(processed_data_path, 'behav_outlier_list.RData'))
+# df_all           <- df_all %>% filter(!subjID %in% outlier_list)
+# df_concat_survey <- df_concat_survey %>% filter(!subjID %in% outlier_list)
+# df_concat_visit2 <- df_concat_visit2 %>% filter(!subjID %in% outlier_list)
+# df_movie         <- df_movie %>% filter(!subjID %in% outlier_list)
+
+subj_list <- unique(df_all$subjID)
+
+# save_path 
+alc_crit <- 'PCA'
+save_path <- './figures/'
+if (!file.exists(save_path)) {
+  # If not, create the folder
+  dir.create(save_path)
+  print(paste("Folder created:", save_path))
+} else{
+  print('Folder already exists')
+}
+```
+
+```{r}
+options(bitmapType="cairo")
+
+
+### PCA ###
+RUN_pca <- function(pca_list, DATA, save_path, PCA_NAME){
+  list_of_rlt <- list()
+  pca_df <- DATA %>%
+    dplyr::select(subjID, all_of(pca_list))
+  
+  # Perform PCA
+  pca_result <- prcomp(pca_df %>% dplyr::select(all_of(pca_list)), scale. = TRUE)
+  scores <- pca_result$x
+  scores_with_subjID <- cbind(pca_df["subjID"], scores)
+  df_pc <- scores_with_subjID %>% dplyr::select(subjID, PC1) %>% rename(PC1_pca3 = PC1) # save pc1 score for correlation 
+  
+  # Add to results summary 
+  list_of_rlt[['pca_result']] <- summary(pca_result)
+  list_of_rlt[['scores_with_subjID']] <- scores_with_subjID
+  
+  
+  # Get proportion of variance explained
+  variance_proportion <- pca_result$sdev^2 / sum(pca_result$sdev^2)
+  loadings <- pca_result$rotation
+  pc_labels <- paste0('pc', 1:length(pca_list))
+  variance_df <- data.frame(PC = pc_labels, Proportion = variance_proportion)
+  variance_df$PC <- factor(variance_df$PC, levels = pc_labels)
+  
+  p <- ggplot(variance_df, aes(x = PC, y = Proportion)) +
+    geom_bar(stat = "identity", fill = "black") +
+    labs(title = "Variance Proportion Explained",
+         # x = "Principal Component",
+         y = "Variance Proportion") +
+    theme_minimal() +
+    theme(axis.text= element_text(size = fontsize * 0.8),
+          axis.title = element_text(size = fontsize * 1.5),
+          plot.title = element_text(size = fontsize * 1.5)
+    )
+  # print(p)
+  savename <- sprintf('4_explained_variance_%s.png', PCA_NAME)
+  ggsave2(file.path(save_path, savename), p, width = 7, height = 4)
+  
+  
+  return(list_of_rlt)
+}
+
+check_factor_loadings <- function(PCA_RESULT, pca_list, FIG_W = NA, FIG_H = NA){
+  loadings <- PCA_RESULT$rotation
+  # for (i in 1:ncol(loadings)) {
+  #   cat(paste("Factor loadings for PC", i, ":\n"))
+  #   print(loadings[, i])
+  # }
+  
+  # Create a matrix plot for factor loadings
+  loadings_df <- as.data.frame(loadings)
+  loadings_df$Variable <- rownames(loadings_df)
+  
+  # loadings_long <- pivot_longer(loadings_df, cols = starts_with("V"), names_to = "PC", values_to = "Loading")
+  loadings_long <- loadings_df %>% gather(key = "PC", value = "Loading", starts_with("PC"))
+  loadings_long$Variable <- factor(loadings_long$Variable, levels = pca_list)
+  
+  pc_labels <- paste0('PC', 1:ncol(loadings))
+  loadings_long$PC <- factor(loadings_long$PC, levels = pc_labels)
+  
+  p <- ggplot(loadings_long, aes(x = PC, y = Variable, fill = Loading)) +
+    geom_tile() +
+    labs(title = "Factor Loadings Matrix",
+         x = "Principal Component", y = "Variable", fill = "Factor Loading") +
+    scale_fill_gradient2(low = "#670000", mid = "white", high = "#2166ac", midpoint = 0) +
+    theme_minimal()
+
+  if (length(pca_list) > 10){
+    p <- p +
+      geom_text(aes(label = round(Loading, 3)), vjust = 1, size = 6 * length(pca_list)/6, color = "black") +
+      theme(axis.text= element_text(size = fontsize * length(pca_list)/5),
+            axis.title = element_text(size = fontsize * 1.5 * length(pca_list)/3),
+            plot.title = element_text(size = fontsize * 1.5 * length(pca_list)/3),
+            legend.position = 'bottom'
+      )
+  } else {
+    p <- p +
+      geom_text(aes(label = round(Loading, 3)), vjust = 1, size = 6 * length(pca_list)/3, color = "black") +
+      theme(axis.text= element_text(size = fontsize * length(pca_list)/3),
+            axis.title = element_text(size = fontsize * 1.5 * length(pca_list)/2),
+            plot.title = element_text(size = fontsize * 1.5 * length(pca_list)/2),
+            legend.position = 'bottom')
+  }
+
+
+  print(p)
+  savename <- sprintf('4_factor_loadings_%s.png', PCA_NAME)
+  ggsave2(file.path(save_path, savename), p, width = 7 * length(pca_list)/3, height = 6* length(pca_list)/3)
+
+  if (is.na(FIG_W) == FALSE){
+    ggsave2(file.path(save_path, savename), p, width = FIG_W, height = FIG_H)
+
+  }
+}
+```
+
+```{r}
+list_of_pca <- list()
+DATA = df_concat_survey
+```
+
+
+# PCA_var3
+```{r}
+pca_list <- c("AUDIT1", "AUDIT.K", "DSM.5_score") # c('DSM.5_score', 'AUDIT.K',  'AUDIT1')
+PCA_NAME <- 'AUD'
+list_of_pca[[PCA_NAME]][['pca_list']] <- pca_list
+# RUN PCA
+list_of_pca[[PCA_NAME]] <- RUN_pca(pca_list, DATA, save_path, PCA_NAME)
+# draw screeplot
+screeplot(list_of_pca[[PCA_NAME]][['pca_result']], type = "line", main = "Scree Plot")
+
+# add to dataframe 
+df_all <- df_all %>% inner_join(list_of_pca[[PCA_NAME]][['scores_with_subjID']] %>% dplyr::select(subjID, PC1), by = 'subjID') %>% 
+  rename_with(~ sprintf('PC1_%s', PCA_NAME), PC1)
+
+df_concat_survey <- df_concat_survey %>% inner_join(list_of_pca[[PCA_NAME]][['scores_with_subjID']] %>% dplyr::select(subjID, PC1), by = 'subjID') %>%
+  rename_with(~ sprintf('PC1_%s', PCA_NAME), PC1)
+
+# Check factor loadings
+check_factor_loadings(list_of_pca[[PCA_NAME]][['pca_result']], pca_list, FIG_W = 35 * 3/14, FIG_H = 24/3)
+```
+
+
+```{r}
+# save df_all_pca.csv
+output_dir = './processed_data'
+
+output_path = file.path(output_dir, sprintf('df_all_pca_N%i.csv', length(unique(df_all$subjID))))
+# if (!file.exists(output_path)) {
+write.csv(df_all, file = output_path, row.names = FALSE)
+# }
+
+# df_concat_survey
+output_path = file.path(output_dir, sprintf('df_concat_survey_pca_N%i.csv', length(unique(df_all$subjID))))
+# if (!file.exists(output_path)) {
+write.csv(df_concat_survey, file = output_path, row.names = FALSE)
+print('file saved')
+# }
+
+```
+
+For other pca, or correlation between PC1, check previous codes. 

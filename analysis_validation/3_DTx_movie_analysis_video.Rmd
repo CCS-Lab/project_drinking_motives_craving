@@ -1,0 +1,760 @@
+---
+title: "Composite score for Addiction severity - PCA"
+author: "Mina Kwon"
+date: "5/09/2024"
+output: 
+  pdf_document:
+    toc: true
+---
+
+```{r setup, include=FALSE}
+
+############################################ 
+rm(list = ls())
+
+library(knitr)
+library(devtools)
+library(readr)
+library(dplyr)
+library(ggplot2)
+library(ggsignif)
+library(purrr)
+library(tidyverse)
+library(ggpubr)
+library(cowplot)
+library(gridExtra)
+library(grid)
+###### Set path & read data ######
+
+# setwd('/home/minakwon/github_repo/project_alcohol_dtx_movie/analysis_validation/')
+setwd("/Users/minakwon/github_repo/project_alcohol_dtx_movie/analysis_validation/")
+data_path <- file.path('./processed_data/')
+load(file.path(data_path,'MOV_val_movie_data.RData'))
+load(file.path(data_path,'MOV_val_image_data.RData'))
+stim_info <- read.csv('./processed_data/stim_info_behav_16movies.csv') %>%
+  mutate(stim = as.factor(stim))
+# load(file.path(data_path,'MOV_val_stim_info.RData'))
+save_path <- file.path(getwd(), '3_figures_video')
+
+subj_list <- unique(df_movie$subjID)
+subj_list
+
+# MOVIE
+#   - | # Q0.방금 시청한 영상을 보고 술 마시고 싶은 정도가 어떻게 변화하였나요?
+#   - | # Q1.방금 시청한 영상과 당신이 술 마시는 상황이 얼마나 비슷한가요?
+#   - | # Q2. 방금 시청한 영상을 얼마나 몰입(집중)해서 보셨나요?
+#   - | # Q3. 방금 시청한 영상을 보는 동안 얼마나 지루했나요?
+#   - | # Q4. 방금 시청한 영상에서 등장인물(들)이 술을 마시는 이유를 어떻게 생각하시나요?
+#   - | # Q5. 방금 시청한 영상 속 술 마시는 장면이 얼마나 전형적이라고 생각하시나요?
+#   - | # Q6.방금 시청한 영상에서 등장인물(들)이 마신 술을 좋아하나요?
+#   - | # Q7.방금 시청한 영상에서 등장인물(들)이 먹은 음식을 좋아하나요?(먹은 음식이 없거나, 기억나지 않는다면 '전혀 좋아하지 않는다'로 응답해주세요.)
+#   - | # Q8.방금 시청한 영상을 이전에 본 적 있나요? (1: 전혀 본 적 없다; 2: 일부 장면을 본 적이 있다; 3: 영상 전체를 본 적이 있다.)
+df_movie <- df_movie %>%
+  rename(craving = Q0_response,
+         self_ref = Q1_response, 
+         concentrate = Q2_response, 
+         boring = Q3_response,
+         reason = Q4_response,
+         typicality = Q5_response,
+         like_alc = Q6_response,
+         like_food = Q7_response,
+         seen_before = Q8_response
+         ) %>%
+  dplyr::select(c(subjID, stim, craving, self_ref, concentrate, boring, reason, typicality, like_alc, like_food, seen_before)) %>%
+  mutate(type = 'movie',
+         stim = as.factor(stim))
+
+
+# survey data
+survey_path <- file.path(data_path, 'MOV_val_survey_results.csv')
+df_survey <- read.csv(survey_path, sep = ',', header = TRUE) %>%
+  mutate(age = 2023-birth_year) %>%
+  mutate(alc_group = ifelse(AUDIT.K < 15, 'low-risk', 
+                            ifelse(AUDIT.K >= 15, 'high-risk', NA))) %>%
+  mutate(alc_group = ordered(alc_group, levels = c("low-risk", "high-risk")))
+
+# concat movie+image+survey
+df_concat <- df_movie %>% 
+  arrange(subjID, type, stim) %>%
+  inner_join(stim_info, by = 'stim') %>%
+  inner_join(df_survey, by = 'subjID') 
+
+df_concat_movie <- df_movie %>% arrange(subjID, type, stim) %>%
+  inner_join(stim_info, by = 'stim') %>%
+  inner_join(df_survey, by = 'subjID')
+
+###### plot setting ######
+c_palette <- c("#56B4E9", "#E69F00", "#999999")
+fontsize <- 16
+# source('DTx_movie_VAL_analysis_functions.R')
+
+
+```
+
+
+```{r cor_func}
+# correlation plot between variables 
+# if (!require("corrplot")) install.packages("corrplot")
+# if (!require("GGally")) install.packages("GGally")
+
+
+library(corrplot)
+library(GGally)
+cor.mtest <- function(mat, ...) {
+  mat <- as.matrix(mat)
+  n <- ncol(mat)
+  p.mat<- matrix(NA, n, n)
+  diag(p.mat) <- 0
+  for (i in 1:(n - 1)) {
+    for (j in (i + 1):n) {
+      tmp <- cor.test(mat[, i], mat[, j], ...)
+      p.mat[i, j] <- p.mat[j, i] <- tmp$p.value
+    }
+  }
+  colnames(p.mat) <- rownames(p.mat) <- colnames(mat)
+  p.mat
+}
+
+stim_list <- unique(df_movie %>% pull(stim))
+df_order <- df_movie %>% mutate(order = rep(c(1:length(stim_list)), each = 1, length.out =n()))
+df_concat_order <- df_order %>% arrange(subjID, type, stim) %>%
+  inner_join(stim_info, by = 'stim') %>%
+  inner_join(df_survey, by = 'subjID')
+```
+
+```{r cor}
+DATA <- df_concat_order
+measureList = c("craving", "self_ref", "concentrate", "boring", "reason", 
+                "typicality", "like_alc", "like_food")#, "seen_before") #, "order")
+labelList <- c("craving", "self-relatedness", "immersion", "boredom", "valence of drinking reasons", 
+                "naturality","preference (alcohol)", "preference (food)")#, "familiarity") #, "order of video")
+
+dat.ggally <- DATA[, measureList]
+M <- cor(dat.ggally)
+colnames(M) <- labelList
+rownames(M) <- labelList
+p.mat <- cor.mtest(dat.ggally) # t test 
+colnames(p.mat) <- labelList
+rownames(p.mat) <- labelList
+
+colormap <- colorRampPalette(c("navy", "white", "brown"))(200)
+
+file_path = file.path(save_path, '3_0_a_correlation_matrix.png')
+png(height = 1200, width = 1200, file = file_path, type = 'cairo')
+corrplot(M, type="lower", p.mat = p.mat, method = 'color',
+              sig.level = 0.05, insig = "blank",
+              col= colormap,
+              addCoef.col = 'black',
+              tl.col = 'black', tl.srt = 45, tl.cex = 2, # size of the text in the axis
+              number.cex = 1.5, number.digits = 3, # size of the coefficients in the axis
+              cl.cex = 1.5) # size of the number of color bar
+dev.off()
+```
+
+```{r cor_accurate}
+DATA <- df_concat_order
+measureList = c("craving", "self_ref", "concentrate", "boring", "reason", 
+                "typicality", "like_alc", "like_food")#, "seen_before") #, "order")
+labelList <- c("craving", "self-relatedness", "immersion", "boredom", "valence of drinking reasons", 
+                "naturality","preference (alcohol)", "preference (food)")#, "familiarity") #, "order of video")
+
+# Calculate correlation coefficients within each individual => compute mean => test if it's significantly different from zero
+DATA <- DATA %>% dplyr::filter(!subjID %in% c('MOV23021'))
+# [1] Calculate correlation matrices for each participant
+participant_list <- split(DATA[, measureList], DATA$subjID)
+cor_list <- lapply(participant_list, function(df) cor(df, use = "pairwise.complete.obs"))
+cor_list <- lapply(participant_list, function(df) {
+  # Remove columns with zero variance
+  df_non_zero_var <- df[, sapply(df, function(x) sd(x, na.rm = TRUE) != 0), drop = FALSE]
+  
+  # Compute correlation only if there are at least two variables with non-zero variance
+  if (ncol(df_non_zero_var) > 1) {
+    cor(df_non_zero_var, use = "pairwise.complete.obs")
+  } else {
+    # Return NA matrix if not enough variables for correlation
+    matrix(NA, nrow = ncol(df), ncol = ncol(df), dimnames = list(colnames(df), colnames(df)))
+  }
+})
+
+mean_matrix <- Reduce("+", lapply(cor_list, function(x) {
+  # Replace NA values with zeros for the mean calculation
+  x[is.na(x)] <- 1
+  return(x)
+})) / length(cor_list)
+colnames(mean_matrix) <- labelList
+rownames(mean_matrix) <- labelList
+
+
+p_value_matrix <- matrix(NA, nrow = nrow(mean_matrix), ncol = ncol(mean_matrix), 
+                         dimnames = dimnames(mean_matrix))
+
+
+for (i in 1:nrow(mean_matrix)) {
+  for (j in 1:ncol(mean_matrix)) {
+    if (i != j){
+      # Extract values across participants for the (i, j) cell
+      cell_values <- sapply(cor_list, function(mat) mat[i, j])
+      
+      # Remove NA values
+      cell_values <- cell_values[!is.na(cell_values)]
+      
+      # Run a t-test if there are values to test
+      if (length(cell_values) > 1) {
+        t_test_result <- t.test(cell_values, mu = 0)
+        p_value_matrix[i, j] <- t_test_result$p.value
+      } 
+    } else{
+        p_value_matrix[i, j] <- 0.00001
+        }
+  }
+}
+
+adjusted_p_values <- p.adjust(p_value_matrix, method = "fdr")
+adjusted_p_matrix <- matrix(adjusted_p_values, nrow = nrow(p_value_matrix), ncol = ncol(p_value_matrix),
+                            dimnames = dimnames(p_value_matrix))
+file_path = file.path(save_path, '3_0_b_correlation_matrix_mean.png')
+png(height = 1200, width = 1200, file = file_path, type = 'cairo')
+colormap <- colorRampPalette(c("navy", "white", "brown"))(200)
+
+corrplot(mean_matrix, type = "lower", p.mat = adjusted_p_matrix, method = 'color',
+         sig.level = 0.05, insig = "blank",
+         col = colormap, # Use the custom color palette
+         addCoef.col = 'black',
+         tl.col = 'black', tl.srt = 45, tl.cex = 2, # Size of the text in the axis
+         number.cex = 1.5, number.digits = 3, # Size of the coefficients in the cells
+         cl.cex = 1.5) # Size of the color bar numbers
+
+dev.off()
+
+```
+
+```{r cor_aud}
+df_concat_movie_mean <- df_concat_movie %>%
+  select(subjID, craving, self_ref, concentrate, boring, reason, typicality, seen_before,
+         like_alc, like_food, AUDIT.K, PACS.K, K.BDI.2, 
+         STAI.S, STAI.T, BIS.11) %>%
+  group_by(subjID) %>%
+  summarise(across(everything(), ~ mean(.x, na.rm = TRUE)))
+    
+
+DATA <- df_concat_movie_mean
+measureList = c("AUDIT.K", "PACS.K", "K.BDI.2", "STAI.S", "STAI.T", "BIS.11", 
+                "craving", "self_ref", "concentrate", "boring", "reason", 
+                "typicality", "like_alc", "like_food", "seen_before")
+labelList <- c("AUDIT (alcohol addiction severity)", "PACS (alcohol craving)", "BDI (depression)", "STAI.S (state anxiety)", "STAI.T (trait anxiety)", "BIS.11 (impulsivity)",
+               "[mean] craving", "[mean] self-relatedness", "[mean] immersion", "[mean] boredom", "[mean] valence of drinking reasons", 
+                "[mean] naturality","[mean] preference (alcohol)", "[mean] preference (food)", "[mean] familiarity")
+
+dat.ggally <- DATA[, measureList]
+M <- cor(dat.ggally)
+
+
+
+
+colnames(M) <- labelList
+rownames(M) <- labelList
+p.mat <- cor.mtest(dat.ggally) # t test 
+colnames(p.mat) <- labelList
+rownames(p.mat) <- labelList
+
+
+adjusted_p_values <- p.adjust(p.mat, method = "fdr")
+adjusted_p_matrix <- matrix(adjusted_p_values, nrow = nrow(p.mat), ncol = ncol(p.mat),
+                            dimnames = dimnames(p.mat))
+
+
+colormap <- colorRampPalette(c("navy", "white", "brown"))(200)
+
+file_path = file.path(save_path, '3_0_c_correlation_matrix_aud.png')
+png(height = 1200, width = 1200, file = file_path, type = 'cairo')
+corrplot(M, type="lower", p.mat = adjusted_p_matrix, method = 'color',
+              sig.level = 0.05, insig = "blank",
+              col= colormap,
+              addCoef.col = 'white',
+              tl.col = 'black', tl.srt = 45, tl.cex = 2, # size of the text in the axis
+              number.cex = 1.5, number.digits = 2, # size of the coefficients in the axis
+              cl.cex = 1.5) # size of the number of color bar
+dev.off()
+
+```
+
+
+
+
+```{r order}
+library(lmerTest)
+
+# order effect #
+stim_list <- unique(df_movie %>% pull(stim))
+df_order <- df_movie %>% mutate(order = rep(c(1:length(stim_list)), each = 1, length.out =n()))
+df_concat_order <- df_order %>% arrange(subjID, type, stim) %>%
+  inner_join(stim_info, by = 'stim') %>%
+  inner_join(df_survey, by = 'subjID')
+
+DATA <- df_concat_order
+
+DATA_reg <- DATA %>%
+  mutate(
+    craving = scale(craving),
+    self_ref = scale(self_ref),
+    concentrate = scale(concentrate),
+    boring = scale(boring),
+    reason = scale(reason),
+    typicality = scale(typicality),
+    like_alc = scale(like_alc),
+    like_food = scale(like_food),
+    seen_before = scale(seen_before),
+    order = scale(order)  # Also standardize 'order' predictor
+  )
+
+
+# Run the regressions and store results in a list
+reg_models <- list(
+  craving = lmer(craving ~ order + (1 | subjID), data = DATA_reg),
+  self_ref = lmer(self_ref ~ order + (1 | subjID), data = DATA_reg),
+  concentrate = lmer(concentrate ~ order + (1 | subjID), data = DATA_reg),
+  boring = lmer(boring ~ order + (1 | subjID), data = DATA_reg),
+  reason = lmer(reason ~ order + (1 | subjID), data = DATA_reg),
+  typicality = lmer(typicality ~ order + (1 | subjID), data = DATA_reg),
+  like_alc = lmer(like_alc ~ order + (1 | subjID), data = DATA_reg),
+  like_food = lmer(like_food ~ order + (1 | subjID), data = DATA_reg),
+  seen_before = lmer(seen_before ~ order + (1 | subjID), data = DATA_reg)
+)
+
+
+# Function to extract coefficients, t-values, and p-values from each model
+extract_results_order <- function(model) {
+  coefs <- summary(model)$coefficients
+  data.frame(
+    Beta = coefs["order", "Estimate"],
+    t_value = coefs["order", "t value"],
+    p_value = coefs["order", "Pr(>|t|)"]
+  )
+}
+
+# Apply the function to all models and combine results
+summary_table <- bind_rows(lapply(reg_models, extract_results_order), .id = "Response")
+
+# Apply Bonferroni correction to p-values
+summary_table <- summary_table %>%
+  mutate(Corrected_p = p.adjust(p_value, method = "bonferroni")) %>%
+  mutate(p_value = round(p_value, 3),
+         Corrected_p = round(Corrected_p, 3),
+         Beta = round(Beta, 3),
+         t_value = round(t_value, 3)
+         )
+  
+summary_table
+file_path = file.path(save_path, '3_1_order_regression_summary.csv')
+write.csv(summary_table, file_path, row.names = FALSE)
+
+ # reg <- lmer(craving ~ order + (1|subjID), data = DATA_reg)
+# summary
+```
+
+
+```{r order_figure}
+DATA_mean <- DATA %>% group_by(order) %>%
+  summarise(craving = mean(craving), 
+            self_ref = mean(self_ref), 
+            concentrate = mean(concentrate),
+            boring = mean(boring),
+            reason = mean(reason),
+            typicality = mean(typicality),
+            like_alc = mean(like_alc),
+            like_food = mean(like_food),
+            seen_before = mean(seen_before))
+
+library(reshape2)
+
+DATA_long <- DATA_mean %>%
+  pivot_longer(
+    cols = c(craving, self_ref, boring, concentrate, reason, typicality, like_alc, like_food, seen_before),
+    names_to = "Response",
+    values_to = "Mean"
+  )
+num_responses <- 9
+colors <- c(
+  "#E41A1C",  # Red
+  "#377EB8",  # Blue
+  "#4DAF4A",  # Green
+  "#984EA3",  # Purple
+  "#FF7F00",  # Orange
+  "#66C2A5",  # Teal
+  "#FC8D62",  # Coral
+  "#A65628",  # Brown
+  "#F781BF"   # Pink
+)
+
+labels <- c(
+  "craving" = "craving",
+  "self_ref" = "self-relatedness",
+  "boring" = "boredom *",
+  "concentrate" = "immersion *",
+  "reason" = "valence of drinking reasons",
+  "typicality" = "naturality",
+  "like_alc" = "preference (alcohol)",
+  "like_food" = "preference (food)",
+  "seen_before" = "familiarity"
+)
+
+DATA_long$Response <- factor(DATA_long$Response, 
+                             levels = c("concentrate", "like_alc", "reason", 
+                                        "typicality", "self_ref", "like_food",
+                                        "craving", "boring",  "seen_before"))
+
+p <- ggplot(DATA_long, aes(x = order, y = Mean, color = Response, group = Response)) +
+  geom_line(size = 1) +
+  geom_point(size = 2) +
+  labs(
+    x = "Stimulus order",
+    y = "Mean response"
+  ) +
+  scale_color_manual(values = colors, labels = labels) +  # Apply custom colors and labels
+  scale_x_discrete(limits = unique(DATA_long$order)) + 
+  theme_minimal() +
+  theme(legend.title = element_blank()) +
+  theme(axis.text= element_text(size = fontsize),
+        axis.title = element_text(size = fontsize * 1.5, face = 'bold'),
+        axis.line.x = element_line(color = "black"),  # Add bottom axis line
+        axis.line.y = element_line(color = "black"),  # Add left axis line
+        panel.border = element_blank(),  # Remove default panel border
+        axis.line = element_line(color = "black", size = 1.5),  # Set color for axis lines
+        axis.ticks = element_line(color = "black", size = 1.5),  # Set color for axis ticks
+        legend.position = "right",
+        legend.justification = 'top',# Place the legend at the top
+        legend.text = element_text(size = fontsize, face = 'bold'))  +   # Set legend font size
+  ylim(0, 10)
+p
+file_path = file.path(save_path, '3_1_order_linegraph.png')
+ggsave(file_path, plot = p, width = 10, height = 5, dpi = 300)
+
+```
+
+
+```{r familiarity}
+DATA <- df_movie
+
+DATA_reg<- DATA %>%
+  mutate(
+    across(c(craving, self_ref, concentrate, boring, reason, 
+             typicality, like_alc, like_food, seen_before), scale)
+  )
+
+reg_models <- list(
+  craving = lmer(craving ~ seen_before + (1 | subjID), data = DATA_reg),
+  self_ref = lmer(self_ref ~ seen_before + (1 | subjID), data = DATA_reg),
+  concentrate = lmer(concentrate ~ seen_before + (1 | subjID), data = DATA_reg),
+  boring = lmer(boring ~ seen_before + (1 | subjID), data = DATA_reg),
+  reason = lmer(reason ~ seen_before + (1 | subjID), data = DATA_reg),
+  typicality = lmer(typicality ~ seen_before + (1 | subjID), data = DATA_reg),
+  like_alc = lmer(like_alc ~ seen_before + (1 | subjID), data = DATA_reg),
+  like_food = lmer(like_food ~ seen_before + (1 | subjID), data = DATA_reg)
+)
+
+# reg <- lmer(craving ~ seen_before + (1|subjID), data = DATA)
+# summary(reg)
+
+extract_results_familiarity <- function(model) {
+  coefs <- summary(model)$coefficients
+  data.frame(
+    Beta = coefs["seen_before", "Estimate"],
+    t_value = coefs["seen_before", "t value"],
+    p_value = coefs["seen_before", "Pr(>|t|)"]
+  )
+}
+summary_table <- bind_rows(lapply(reg_models, extract_results_familiarity), .id = "Response")
+
+# Apply Bonferroni correction to p-values
+summary_table <- summary_table %>%
+  mutate(Corrected_p = p.adjust(p_value, method = "bonferroni")) %>%
+  mutate(p_value = round(p_value, 3),
+         Corrected_p = round(Corrected_p, 3),
+         Beta = round(Beta, 3),
+         t_value = round(t_value, 3)
+         )
+  
+summary_table
+file_path = file.path(save_path, '3_2_familiarity_regression_summary.csv')
+write.csv(summary_table, file_path, row.names = FALSE)
+```
+
+```{r familiarity_fig}
+# Figure
+
+
+DATA_mean <- DATA %>% group_by(seen_before) %>%
+  summarise(craving = mean(craving), 
+            self_ref = mean(self_ref), 
+            concentrate = mean(concentrate),
+            boring = mean(boring),
+            reason = mean(reason),
+            typicality = mean(typicality),
+            like_alc = mean(like_alc),
+            like_food = mean(like_food),
+            seen_before = mean(seen_before))
+
+DATA_long <- DATA_mean %>%
+  pivot_longer(
+    cols = -seen_before,    # Select all columns except seen_before
+    names_to = "Variable",   # Name for the new variable column
+    values_to = "Value"      # Name for the new value column
+  )
+
+DATA_long$Variable <- factor(DATA_long$Variable, 
+                             levels = c("like_food", "like_alc","typicality", 
+                                        "reason",
+                                        "boring",
+                                        "concentrate",
+                                        "self_ref",
+                                        "craving" ))
+
+# Create the heatmap
+p <- ggplot(DATA_long, aes(x = factor(seen_before), y = Variable, fill = Value)) +
+  geom_tile() +
+  scale_fill_gradient(
+    low = "white", high = "brown",  # Customize color gradient
+    limits = c(0, 10),              # Set value limits from 0 to 10
+    breaks = seq(0, 10, by = 2),    # Define breaks for the legend
+    name = "Response value"          # Add a custom legend title
+  ) +
+  scale_x_discrete(
+    labels = c("Never seen", "Seen partially", "Seen all")  # Custom tick labels
+  ) +
+  scale_y_discrete(
+    labels = c("preference (food)",
+               "preference (alcohol)",
+               "naturality",
+               "valence of drinking reasons",
+               "boredom",
+               "immersion",
+               "self-relatedness",
+               "craving")
+               # Custom tick labels
+  ) +
+  xlab("Familiarity") + 
+  ylab("Mean response") + 
+  theme_minimal() +
+  theme(
+    axis.text = element_text(size = fontsize, face = 'bold'),
+    axis.title = element_text(size = fontsize * 1.5, face = 'bold'),
+    axis.ticks.length = unit(0, "pt"),                   # Remove all ticks
+    panel.border = element_blank(),                      # No border
+    legend.position = "right",
+    legend.justification = 'top',  # Align legend at top-right
+    # axis.text.x = element_text(angle = 45, hjust = 1),  # Rotate x-axis labels
+    legend.title = element_text(size = fontsize -2)
+    ) 
+
+
+p
+file_path = file.path(save_path, '3_2_familiarity_linegraph.png')
+ggsave(file_path, plot = p, width = 10, height = 6, dpi = 300)
+
+  
+```
+
+```{r}
+# check familiarity
+df_concat_movie %>% 
+  group_by(stim) %>% 
+  summarize(
+    count_0 = sum(seen_before == 1, na.rm = TRUE),
+    count_1 = sum(seen_before == 2, na.rm = TRUE),
+    count_2 = sum(seen_before == 3, na.rm = TRUE)
+  )
+
+df_plot_data <- df_concat_movie %>%
+  group_by(stim) %>%
+  summarize(
+    count_0 = sum(seen_before == 1, na.rm = TRUE),
+    count_1 = sum(seen_before == 2, na.rm = TRUE),
+    count_2 = sum(seen_before == 3, na.rm = TRUE)
+  ) %>%
+  pivot_longer(cols = starts_with("count"), 
+               names_to = "seen_before", 
+               values_to = "count") %>%
+  mutate(seen_before = recode(seen_before, 
+                              count_0 = "1", 
+                              count_1 = "2", 
+                              count_2 = "3"))
+
+FONTSIZE = 20
+
+ggplot(df_plot_data, aes(x = stim, y = count, fill = seen_before)) +
+  geom_bar(stat = "identity", position = "stack") +
+  scale_fill_manual(
+    values = c("1" = "#4D4D4D",  # Dark gray
+               "2" = "#808080",  # Medium gray
+               "3" = "#D3D3D3"), # Light gray
+    labels = c("1" = "Never seen", "2" = "Seen partially", "3" = "Seen all") # Legend labels
+  ) +
+
+  labs(
+    title = "Familiarity with videos",
+    x = "Videos",
+    y = "Count",
+    fill = "Seen Before"
+  ) +
+  theme_minimal() +
+    theme_minimal() +
+    theme(
+      panel.grid = element_blank(),       # Remove grid lines
+      panel.border = element_blank(),     # Remove panel border
+      axis.line = element_line(),         # Add axis lines for bottom and left
+      axis.line.x = element_line(size = 1.5),  # Customize bottom axis line
+      axis.line.y = element_line(size = 1.5),  # Customize left axis line
+      axis.ticks = element_line(size = 1.5),   # Add ticks for better visibility
+
+      axis.text.x = element_text(angle = 45, hjust = 1, size = FONTSIZE-2), # Tilt x-axis labels
+      axis.text.y = element_text(size = FONTSIZE-2),
+      axis.title = element_text(size = FONTSIZE, face = "bold"),
+      plot.title = element_text(size = FONTSIZE, hjust = 0.5, face = "bold"),
+    legend.title = element_blank(), # Completely remove the legend title
+      legend.text = element_text(size = FONTSIZE-4) # Increase legend text size
+    )
+
+ggsave2('./3_figures_video/familiarity_check.png', width = 8, height = 5)
+```
+
+```{r duration}
+# duration effect #
+stim_list <- unique(df_movie %>% pull(stim))
+
+DATA <- df_concat_movie
+
+DATA_reg <- DATA %>%
+  mutate(
+    craving = scale(craving),
+    self_ref = scale(self_ref),
+    concentrate = scale(concentrate),
+    boring = scale(boring),
+    reason = scale(reason),
+    typicality = scale(typicality),
+    like_alc = scale(like_alc),
+    like_food = scale(like_food),
+    seen_before = scale(seen_before),
+    duration = scale(duration.sec.)  # Also standardize 'duration' predictor
+  )
+
+
+# Run the regressions and store results in a list
+reg_models <- list(
+  craving = lmer(craving ~ duration + (1 | subjID), data = DATA_reg),
+  self_ref = lmer(self_ref ~ duration + (1 | subjID), data = DATA_reg),
+  concentrate = lmer(concentrate ~ duration + (1 | subjID), data = DATA_reg),
+  boring = lmer(boring ~ duration + (1 | subjID), data = DATA_reg),
+  reason = lmer(reason ~ duration + (1 | subjID), data = DATA_reg),
+  typicality = lmer(typicality ~ duration + (1 | subjID), data = DATA_reg),
+  like_alc = lmer(like_alc ~ duration + (1 | subjID), data = DATA_reg),
+  like_food = lmer(like_food ~ duration + (1 | subjID), data = DATA_reg),
+  seen_before = lmer(seen_before ~ duration + (1 | subjID), data = DATA_reg)
+)
+
+
+# Function to extract coefficients, t-values, and p-values from each model
+extract_results_duration <- function(model) {
+  coefs <- summary(model)$coefficients
+  data.frame(
+    Beta = coefs["duration", "Estimate"],
+    t_value = coefs["duration", "t value"],
+    p_value = coefs["duration", "Pr(>|t|)"]
+  )
+}
+
+# Apply the function to all models and combine results
+summary_table <- bind_rows(lapply(reg_models, extract_results_duration), .id = "Response")
+
+# Apply Bonferroni correction to p-values
+summary_table <- summary_table %>%
+  mutate(Corrected_p = p.adjust(p_value, method = "bonferroni")) %>%
+  mutate(p_value = round(p_value, 3),
+         Corrected_p = round(Corrected_p, 3),
+         Beta = round(Beta, 3),
+         t_value = round(t_value, 3)
+         )
+  
+summary_table
+file_path = file.path(save_path, '3_2_duration_regression_summary.csv')
+write.csv(summary_table, file_path, row.names = FALSE)
+
+# reg <- lmer(craving ~ order + (1|subjID), data = DATA_reg)
+# summary
+```
+```{r duration_figure}
+# DATA_reg <- DATA_reg %>% mutate(duration_factor = as.factor(duration))
+DATA_mean <- df_concat_movie %>% mutate(duration_factor = as.factor(duration.sec.)) %>% group_by(duration_factor) %>%
+  summarise(craving = mean(craving), 
+            self_ref = mean(self_ref), 
+            concentrate = mean(concentrate),
+            boring = mean(boring),
+            reason = mean(reason),
+            typicality = mean(typicality),
+            like_alc = mean(like_alc),
+            like_food = mean(like_food),
+            seen_before = mean(seen_before))
+
+
+DATA_long <- DATA_mean %>%
+  pivot_longer(
+    cols = c(craving, self_ref, boring, concentrate, reason, typicality, like_alc, like_food, seen_before),
+    names_to = "Response",
+    values_to = "Mean"
+  )
+num_responses <- 9
+colors <- c(
+  "#E41A1C",  # Red
+  "#377EB8",  # Blue
+  "#4DAF4A",  # Green
+  "#984EA3",  # Purple
+  "#FF7F00",  # Orange
+  "#66C2A5",  # Teal
+  "#FC8D62",  # Coral
+  "#A65628",  # Brown
+  "#F781BF"   # Pink
+)
+
+labels <- c(
+  "craving" = "craving",
+  "self_ref" = "self-relatedness",
+  "boring" = "boredom",
+  "concentrate" = "immersion",
+  "reason" = "valence of drinking reasons",
+  "typicality" = "naturality",
+  "like_alc" = "preference (alcohol)",
+  "like_food" = "preference (food)",
+  "seen_before" = "familiarity"
+)
+
+DATA_long$Response <- factor(DATA_long$Response, 
+                             levels = c("concentrate", "like_alc", "reason", 
+                                        "typicality", "self_ref", "like_food",
+                                        "craving", "boring",  "seen_before"))
+
+p <- ggplot(DATA_long, aes(x = duration_factor, y = Mean, color = Response, group = Response)) +
+  geom_line(size = 1) +
+  geom_point(size = 2) +
+  labs(
+    x = "Stimulus duration (sec)",
+    y = "Mean response"
+  ) +
+  scale_color_manual(values = colors, labels = labels) +  # Apply custom colors and labels
+  scale_x_discrete(limits = unique(DATA_long$duration_factor)) + 
+  theme_minimal() +
+  theme(legend.title = element_blank()) +
+  theme(axis.text= element_text(size = fontsize),
+        axis.title = element_text(size = fontsize * 1.5, face = 'bold'),
+        axis.line.x = element_line(color = "black"),  # Add bottom axis line
+        axis.line.y = element_line(color = "black"),  # Add left axis line
+        panel.border = element_blank(),  # Remove default panel border
+        axis.line = element_line(color = "black", size = 1.5),  # Set color for axis lines
+        axis.ticks = element_line(color = "black", size = 1.5),  # Set color for axis ticks
+        legend.position = "right",
+        legend.justification = 'top',# Place the legend at the top
+        legend.text = element_text(size = fontsize, face = 'bold'))# +   # Set legend font size
+  # ylim(0, 10)
+p
+file_path = file.path(save_path, '3_2_duration_linegraph.png')
+ggsave(file_path, plot = p, width = 10, height = 5, dpi = 300)
+
+```
